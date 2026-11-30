@@ -9,20 +9,18 @@ public class Material {
     private double precio;
     private int cantidad;
     private int stockMinimo;
+    private int stockMaximo;
     private String rutaImagen;
-    private long fechaCreacionMillis;
-    private int totalConsumido;
 
-    public Material(int id, String nombre, double precio, int cantidad, int stockMinimo,
-                    String rutaImagen, long fechaCreacionMillis, int totalConsumido) {
+    public Material(int id, String nombre, double precio, int cantidad,
+                    int stockMinimo, int stockMaximo, String rutaImagen) {
         this.id = id;
         this.nombre = nombre;
-        this.precio = precio;
-        this.cantidad = cantidad;
-        this.stockMinimo = stockMinimo;
+        this.precio = Math.max(0.0, precio);
+        this.cantidad = Math.max(0, cantidad);
+        this.stockMinimo = Math.max(0, stockMinimo);
+        this.stockMaximo = Math.max(this.stockMinimo, stockMaximo);
         this.rutaImagen = rutaImagen;
-        this.fechaCreacionMillis = fechaCreacionMillis > 0 ? fechaCreacionMillis : System.currentTimeMillis();
-        this.totalConsumido = Math.max(0, totalConsumido);
     }
 
     public int getId() { return id; }
@@ -32,27 +30,42 @@ public class Material {
     public void setNombre(String nombre) { this.nombre = nombre; }
 
     public double getPrecio() { return precio; }
-    public void setPrecio(double precio) { this.precio = precio; }
+    public void setPrecio(double precio) { this.precio = Math.max(0.0, precio); }
 
     public int getCantidad() { return cantidad; }
     public void setCantidad(int cantidad) { this.cantidad = Math.max(0, cantidad); }
 
     public int getStockMinimo() { return stockMinimo; }
-    public void setStockMinimo(int stockMinimo) { this.stockMinimo = stockMinimo; }
+    public void setStockMinimo(int stockMinimo) { this.stockMinimo = Math.max(0, stockMinimo); }
+
+    public int getStockMaximo() { return stockMaximo; }
+    public void setStockMaximo(int stockMaximo) { this.stockMaximo = Math.max(0, stockMaximo); }
 
     public String getRutaImagen() { return rutaImagen; }
     public void setRutaImagen(String rutaImagen) { this.rutaImagen = rutaImagen; }
 
-    public long getFechaCreacionMillis() { return fechaCreacionMillis; }
-    public void setFechaCreacionMillis(long fechaCreacionMillis) { this.fechaCreacionMillis = fechaCreacionMillis; }
+    public boolean estaAgotado() {
+        return cantidad <= 0;
+    }
 
-    public int getTotalConsumido() { return totalConsumido; }
-    public void setTotalConsumido(int totalConsumido) { this.totalConsumido = Math.max(0, totalConsumido); }
+    public boolean estaPorAgotarse() {
+        return cantidad > 0 && cantidad <= stockMinimo;
+    }
 
-    public void registrarSalida(int unidades) {
-        if (unidades > 0) {
-            this.totalConsumido += unidades;
-        }
+    public boolean estaAgotadoOPorAgotarse() {
+        return cantidad <= stockMinimo;
+    }
+
+    public int getFaltanteRespectoMaximo() {
+        return Math.max(0, stockMaximo - cantidad);
+    }
+
+    public boolean faltaRespectoMaximoSinEstarEnMinimo() {
+        return cantidad > stockMinimo && cantidad < stockMaximo;
+    }
+
+    public double getCostoResurtir() {
+        return getFaltanteRespectoMaximo() * precio;
     }
 
     public JSONObject toJson() throws JSONException {
@@ -62,9 +75,8 @@ public class Material {
         obj.put("precio", precio);
         obj.put("cantidad", cantidad);
         obj.put("stockMinimo", stockMinimo);
+        obj.put("stockMaximo", stockMaximo);
         obj.put("rutaImagen", rutaImagen != null ? rutaImagen : "");
-        obj.put("fechaCreacionMillis", fechaCreacionMillis);
-        obj.put("totalConsumido", totalConsumido);
         return obj;
     }
 
@@ -74,9 +86,8 @@ public class Material {
         double precio = obj.optDouble("precio", 0.0);
         int cantidad = obj.optInt("cantidad", 0);
         int stockMinimo = obj.optInt("stockMinimo", 5);
+        int stockMaximo = obj.optInt("stockMaximo", Math.max(stockMinimo * 2, 10));
         String rutaImagen = obj.optString("rutaImagen", "");
-        long fechaCreacion = obj.optLong("fechaCreacionMillis", System.currentTimeMillis());
-        int totalConsumido = obj.optInt("totalConsumido", 0);
-        return new Material(id, nombre, precio, cantidad, stockMinimo, rutaImagen, fechaCreacion, totalConsumido);
+        return new Material(id, nombre, precio, cantidad, stockMinimo, stockMaximo, rutaImagen);
     }
 }
