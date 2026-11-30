@@ -17,7 +17,19 @@
             android:layout_height="?attr/actionBarSize"
             android:background="#37474F"
             app:title="Inventario de Materiales"
-            app:titleTextColor="#FFFFFF" />
+            app:titleTextColor="#FFFFFF">
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnAbrirReporte"
+                style="@style/Widget.Material3.Button.TonalButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="end"
+                android:layout_marginEnd="10dp"
+                android:text="Reporte"
+                android:textColor="#FFFFFF"
+                app:backgroundTint="#546E7A" />
+        </com.google.android.material.appbar.MaterialToolbar>
 
         <HorizontalScrollView
             android:layout_width="match_parent"
