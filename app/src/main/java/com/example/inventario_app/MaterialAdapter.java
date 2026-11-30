@@ -12,6 +12,7 @@ import android.widget.TextView;
 import androidx.annotation.NonNull;
 import androidx.recyclerview.widget.RecyclerView;
 
+import com.google.android.material.button.MaterialButton;
 import com.google.android.material.card.MaterialCardView;
 
 import java.io.File;
@@ -22,6 +23,8 @@ public class MaterialAdapter extends RecyclerView.Adapter<MaterialAdapter.ViewHo
 
     public interface OnMaterialClickListener {
         void onMaterialClick(Material material, int position);
+        void onRestarCantidad(Material material, int position);
+        void onSumarCantidad(Material material, int position);
     }
 
     private final List<Material> listaMateriales;
@@ -70,7 +73,26 @@ public class MaterialAdapter extends RecyclerView.Adapter<MaterialAdapter.ViewHo
             holder.tvEstado.setTextColor(Color.parseColor("#2E7D32"));
         }
 
-        holder.itemView.setOnClickListener(v -> listener.onMaterialClick(m, holder.getAdapterPosition()));
+        holder.btnRestar.setOnClickListener(v -> {
+            int pos = holder.getAdapterPosition();
+            if (pos != RecyclerView.NO_POSITION) {
+                listener.onRestarCantidad(m, pos);
+            }
+        });
+
+        holder.btnSumar.setOnClickListener(v -> {
+            int pos = holder.getAdapterPosition();
+            if (pos != RecyclerView.NO_POSITION) {
+                listener.onSumarCantidad(m, pos);
+            }
+        });
+
+        holder.itemView.setOnClickListener(v -> {
+            int pos = holder.getAdapterPosition();
+            if (pos != RecyclerView.NO_POSITION) {
+                listener.onMaterialClick(m, pos);
+            }
+        });
     }
 
     public static void mostrarFotoEnImageView(ImageView imageView, String rutaImagen) {
@@ -97,12 +119,15 @@ public class MaterialAdapter extends RecyclerView.Adapter<MaterialAdapter.ViewHo
     public static class ViewHolder extends RecyclerView.ViewHolder {
         MaterialCardView cardMaterial;
         ImageView ivFoto;
+        MaterialButton btnRestar, btnSumar;
         TextView tvNombre, tvPrecio, tvCantidad, tvEstado;
 
         public ViewHolder(@NonNull View itemView) {
             super(itemView);
             cardMaterial = itemView.findViewById(R.id.cardMaterial);
             ivFoto = itemView.findViewById(R.id.ivFoto);
+            btnRestar = itemView.findViewById(R.id.btnRestar);
+            btnSumar = itemView.findViewById(R.id.btnSumar);
             tvNombre = itemView.findViewById(R.id.tvNombre);
             tvPrecio = itemView.findViewById(R.id.tvPrecio);
             tvCantidad = itemView.findViewById(R.id.tvCantidad);
