@@ -3,15 +3,21 @@ package com.example.inventario_app;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.Color;
+import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Bundle;
 import android.text.TextUtils;
+import android.view.Gravity;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.ImageView;
+import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.TableLayout;
+import android.widget.TableRow;
 import android.widget.TextView;
 
 import androidx.activity.result.ActivityResultLauncher;
@@ -33,8 +39,6 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.util.ArrayList;
-import java.util.Collections;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
@@ -57,15 +61,6 @@ public class MainActivity extends AppCompatActivity {
     private ImageView ivPreviewActual;
     private String rutaFotoSeleccionadaActual;
     private ActivityResultLauncher<String> selectorImagenLauncher;
-
-    private static class RecomendacionCompra {
-        Material material;
-        double ritmoPorHora;
-        double puntajeProbabilidad;
-        int cantidadComprar;
-        double costoCompra;
-        String motivo;
-    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -90,12 +85,11 @@ public class MainActivity extends AppCompatActivity {
             public void onRestarCantidad(Material material, int position) {
                 if (material.getCantidad() > 0) {
                     material.setCantidad(material.getCantidad() - 1);
-                    material.registrarSalida(1);
                     dineroObtenidoUso += material.getPrecio();
                     guardarInventario();
                     aplicarFiltro(filtroActualId);
 
-                    if (material.getCantidad() <= 0) {
+                    if (material.estaAgotado()) {
                         avisoMaterialAgotado(material.getNombre());
                     }
                 } else {
@@ -123,7 +117,7 @@ public class MainActivity extends AppCompatActivity {
         fabAgregar.setOnClickListener(v -> mostrarDialogoAgregar());
 
         Button btnAbrirReporte = findViewById(R.id.btnAbrirReporte);
-        btnAbrirReporte.setOnClickListener(v -> mostrarHojaReporteProbabilistico());
+        btnAbrirReporte.setOnClickListener(v -> mostrarReporteEnTablas());
     }
 
     @Override
@@ -140,125 +134,292 @@ public class MainActivity extends AppCompatActivity {
         return total;
     }
 
-    private void mostrarHojaReporteProbabilistico() {
+    private void mostrarReporteEnTablas() {
         double dineroInventario = calcularDineroDisponibleInventario();
-        long ahora = System.currentTimeMillis();
 
-        List<RecomendacionCompra> recomendaciones = new ArrayList<>();
-        double sumaPuntajes = 0.0;
+        double totalFaltanteSurtir = 0.0;
+        double subtotalAgotados = 0.0;
+        double subtotalPorAgotarse = 0.0;
+        double subtotalAmbosMinimo = 0.0;
+        double subtotalSoloMaxNoMin = 0.0;
+
+        List<Material> productosFaltantes = new ArrayList<>();
+        List<Material> listaAgotados = new ArrayList<>();
+        List<Material> listaPorAgotarse = new ArrayList<>();
+        List<Material> listaAmbosMinimo = new ArrayList<>();
+        List<Material> listaSoloMaxNoMin = new ArrayList<>();
 
         for (Material m : todosLosMateriales) {
-            long transcurridoMs = Math.max(1L, ahora - m.getFechaCreacionMillis());
-            double horasTranscurridas = transcurridoMs / (1000.0 * 60.0 * 60.0);
-            // Evitamos divisiones diminutas cuando se acaba de agregar el producto
-            double baseHoras = Math.max(1.0, horasTranscurridas);
-            double ritmoHora = m.getTotalConsumido() / baseHoras;
+            int faltan = m.getFaltanteRespectoMaximo();
+            double costoResurtir = m.getCostoResurtir();
 
-            boolean agotado = m.getCantidad() <= 0;
-            boolean bajoStock = !agotado && m.getCantidad() <= m.getStockMinimo();
-
-            // Puntaje probabilístico: mayor si se consume rápido, si está agotado o en stock bajo
-            double puntaje = (ritmoHora * 10.0) + (m.getTotalConsumido() * 0.35);
-            if (agotado) {
-                puntaje += 8.0;
-            } else if (bajoStock) {
-                puntaje += 4.0;
+            if (faltan > 0) {
+                totalFaltanteSurtir += costoResurtir;
+                productosFaltantes.add(m);
             }
 
-            // Si no tiene consumo ni falta de stock, su probabilidad de reposición inmediata es baja
-            if (puntaje <= 0.1 && !agotado && !bajoStock) {
-                continue;
+            if (m.estaAgotado()) {
+                listaAgotados.add(m);
+                subtotalAgotados += costoResurtir;
             }
-
-            RecomendacionCompra rec = new RecomendacionCompra();
-            rec.material = m;
-            rec.ritmoPorHora = ritmoHora;
-            rec.puntajeProbabilidad = puntaje;
-            recomendaciones.add(rec);
-            sumaPuntajes += puntaje;
-        }
-
-        // Ordenar de mayor a menor prioridad/probabilidad de compra
-        Collections.sort(recomendaciones, new Comparator<RecomendacionCompra>() {
-            @Override
-            public int compare(RecomendacionCompra a, RecomendacionCompra b) {
-                return Double.compare(b.puntajeProbabilidad, a.puntajeProbabilidad);
+            if (m.estaPorAgotarse()) {
+                listaPorAgotarse.add(m);
+                subtotalPorAgotarse += costoResurtir;
             }
-        });
-
-        double totalReabastecer = 0.0;
-        for (RecomendacionCompra rec : recomendaciones) {
-            double probRelativa = sumaPuntajes > 0 ? (rec.puntajeProbabilidad / sumaPuntajes) : 0.0;
-
-            // Mayor ritmo de consumo o agotamiento -> mayor cantidad sugerida a comprar
-            int baseObjetivo = Math.max(rec.material.getStockMinimo() * 2, 10);
-            int extraPorRitmo = (int) Math.round(rec.ritmoPorHora * 24.0) + (int) Math.round(probRelativa * 20.0);
-            int faltanteActual = Math.max(0, baseObjetivo - rec.material.getCantidad());
-            int sugerido = Math.max(1, faltanteActual + extraPorRitmo);
-
-            rec.cantidadComprar = sugerido;
-            rec.costoCompra = sugerido * rec.material.getPrecio();
-            totalReabastecer += rec.costoCompra;
-
-            if (rec.material.getCantidad() <= 0) {
-                rec.motivo = String.format(Locale.getDefault(),
-                        "Se agotó (consumo total: %d, ritmo %.2f/h). Prob. reposición: %.0f%%. Comprar %d por su alta prioridad/rapidez de salida.",
-                        rec.material.getTotalConsumido(), rec.ritmoPorHora, probRelativa * 100.0, sugerido);
-            } else if (rec.ritmoPorHora >= 0.5 || rec.material.getTotalConsumido() >= 5) {
-                rec.motivo = String.format(Locale.getDefault(),
-                        "Se acabaron muy rápido (ritmo %.2f/h, %d salidas). Prob. reposición: %.0f%%. Por eso conviene comprar %d unidades.",
-                        rec.ritmoPorHora, rec.material.getTotalConsumido(), probRelativa * 100.0, sugerido);
-            } else {
-                rec.motivo = String.format(Locale.getDefault(),
-                        "Stock bajo o tendencia de consumo (%d salidas). Prob. reposición: %.0f%%. Reabastecer %d unidades.",
-                        rec.material.getTotalConsumido(), probRelativa * 100.0, sugerido);
+            if (m.estaAgotadoOPorAgotarse()) {
+                listaAmbosMinimo.add(m);
+                subtotalAmbosMinimo += costoResurtir;
             }
-        }
-
-        double diferenciaContraDineroObtenido = dineroObtenidoUso - totalReabastecer;
-
-        StringBuilder sb = new StringBuilder();
-        sb.append("=== HOJA DE CUENTAS Y FLUJO ===\n");
-        sb.append(String.format(Locale.getDefault(), "• Dinero disponible en inventario: $%.2f\n", dineroInventario));
-        sb.append(String.format(Locale.getDefault(), "• Dinero obtenido por uso/salidas: $%.2f\n", dineroObtenidoUso));
-        sb.append(String.format(Locale.getDefault(), "• Total estimado para reabastecer: $%.2f\n", totalReabastecer));
-        if (diferenciaContraDineroObtenido >= 0) {
-            sb.append(String.format(Locale.getDefault(), "• Saldo tras reabastecer con lo obtenido: +$%.2f\n\n", diferenciaContraDineroObtenido));
-        } else {
-            sb.append(String.format(Locale.getDefault(), "• Faltante respecto a lo obtenido: -$%.2f\n\n", Math.abs(diferenciaContraDineroObtenido)));
-        }
-
-        sb.append("=== REPORTE PROBABILÍSTICO DE COMPRA ===\n");
-        if (recomendaciones.isEmpty()) {
-            sb.append("Aún no hay suficientes salidas o productos en stock bajo/agotado para proyectar compras.\n");
-        } else {
-            for (RecomendacionCompra rec : recomendaciones) {
-                sb.append("▪ ").append(rec.material.getNombre())
-                        .append(" (Stock actual: ").append(rec.material.getCantidad()).append(")\n");
-                sb.append("  Comprar: ").append(rec.cantidadComprar)
-                        .append(String.format(Locale.getDefault(), " u. ($%.2f)\n", rec.costoCompra));
-                sb.append("  Por qué: ").append(rec.motivo).append("\n\n");
+            if (m.faltaRespectoMaximoSinEstarEnMinimo()) {
+                listaSoloMaxNoMin.add(m);
+                subtotalSoloMaxNoMin += costoResurtir;
             }
         }
 
         ScrollView scrollView = new ScrollView(this);
-        TextView tvReporte = new TextView(this);
-        tvReporte.setText(sb.toString());
-        tvReporte.setPadding(45, 30, 45, 20);
-        tvReporte.setTextSize(14f);
-        scrollView.addView(tvReporte);
+        LinearLayout contenedor = new LinearLayout(this);
+        contenedor.setOrientation(LinearLayout.VERTICAL);
+        contenedor.setPadding(32, 24, 32, 32);
+
+        // 1. Tabla Resumen General
+        contenedor.addView(crearTituloSeccion("RESUMEN GENERAL"));
+        TableLayout tablaResumen = crearTablaBase();
+        agregarFilaResumen(tablaResumen, "Total que falta surtir",
+                String.format(Locale.getDefault(), "$%.2f", totalFaltanteSurtir), "#C62828");
+        agregarFilaResumen(tablaResumen, "Total en inventario",
+                String.format(Locale.getDefault(), "$%.2f", dineroInventario), "#2E7D32");
+        agregarFilaResumen(tablaResumen, "Dinero obtenido por uso",
+                String.format(Locale.getDefault(), "$%.2f", dineroObtenidoUso), "#1565C0");
+        contenedor.addView(tablaResumen);
+
+        // 2. Tabla Detalle de Productos Faltantes (respecto al máximo)
+        contenedor.addView(crearTituloSeccion("DETALLE DE FALTANTES (RESPECTO AL MÁXIMO)"));
+        TableLayout tablaDetalle = crearTablaBase();
+        agregarEncabezadoDetalle(tablaDetalle);
+        if (productosFaltantes.isEmpty()) {
+            agregarFilaMensaje(tablaDetalle, "No hay productos faltantes respecto a su máximo.");
+        } else {
+            for (Material m : productosFaltantes) {
+                agregarFilaDetalle(
+                        tablaDetalle,
+                        m.getNombre(),
+                        m.getFaltanteRespectoMaximo() + " u.",
+                        String.format(Locale.getDefault(), "$%.2f", m.getCostoResurtir())
+                );
+            }
+        }
+        contenedor.addView(tablaDetalle);
+
+        // 3. Sección / Tabla: Productos Agotados
+        contenedor.addView(crearSeccionSubtotal(
+                "SUBTOTAL: PRODUCTOS AGOTADOS",
+                listaAgotados,
+                subtotalAgotados,
+                "#FFEBEE",
+                "#C62828"
+        ));
+
+        // 4. Sección / Tabla: Productos a Punto de Agotarse (Stock Bajo)
+        contenedor.addView(crearSeccionSubtotal(
+                "SUBTOTAL: A PUNTO DE AGOTARSE (STOCK BAJO)",
+                listaPorAgotarse,
+                subtotalPorAgotarse,
+                "#FFF8E1",
+                "#EF6C00"
+        ));
+
+        // 5. Sección / Tabla: Ambos (Agotados y por Agotarse respecto al Mínimo)
+        contenedor.addView(crearSeccionSubtotal(
+                "SUBTOTAL: AMBOS (AGOTADOS + POR AGOTARSE / MÍNIMO)",
+                listaAmbosMinimo,
+                subtotalAmbosMinimo,
+                "#FCE4EC",
+                "#AD1457"
+        ));
+
+        // 6. Sección / Tabla: Solo faltan respecto al máximo (arriba del mínimo)
+        contenedor.addView(crearSeccionSubtotal(
+                "SUBTOTAL: FALTAN AL MÁXIMO (ARRIBA DEL MÍNIMO)",
+                listaSoloMaxNoMin,
+                subtotalSoloMaxNoMin,
+                "#E3F2FD",
+                "#1565C0"
+        ));
+
+        scrollView.addView(contenedor);
 
         new AlertDialog.Builder(this)
-                .setTitle("Reporte Probabilístico y Cuentas")
+                .setTitle("Reporte de Inventario y Resurtido")
                 .setView(scrollView)
                 .setPositiveButton("Cerrar", null)
-                .setNeutralButton("Reiniciar contador uso ($)", (dialog, which) -> {
+                .setNeutralButton("Reiniciar dinero uso", (dialog, which) -> {
                     dineroObtenidoUso = 0.0;
                     guardarInventario();
                     Snackbar.make(findViewById(R.id.rvMateriales),
-                            "Contador de dinero obtenido reiniciado", Snackbar.LENGTH_SHORT).show();
+                            "Dinero obtenido por uso reiniciado", Snackbar.LENGTH_SHORT).show();
                 })
                 .show();
+    }
+
+    private TextView crearTituloSeccion(String titulo) {
+        TextView tv = new TextView(this);
+        tv.setText(titulo);
+        tv.setTextColor(Color.parseColor("#37474F"));
+        tv.setTextSize(14f);
+        tv.setTypeface(null, Typeface.BOLD);
+        tv.setPadding(0, 18, 0, 8);
+        return tv;
+    }
+
+    private TableLayout crearTablaBase() {
+        TableLayout table = new TableLayout(this);
+        table.setStretchAllColumns(true);
+        table.setBackgroundColor(Color.WHITE);
+        return table;
+    }
+
+    private void agregarFilaResumen(TableLayout table, String concepto, String valor, String colorHex) {
+        TableRow row = new TableRow(this);
+        row.setPadding(12, 10, 12, 10);
+
+        TextView tvConcepto = new TextView(this);
+        tvConcepto.setText(concepto);
+        tvConcepto.setTextColor(Color.parseColor("#37474F"));
+        tvConcepto.setTextSize(13f);
+
+        TextView tvValor = new TextView(this);
+        tvValor.setText(valor);
+        tvValor.setGravity(Gravity.END);
+        tvValor.setTextColor(Color.parseColor(colorHex));
+        tvValor.setTypeface(null, Typeface.BOLD);
+        tvValor.setTextSize(13f);
+
+        row.addView(tvConcepto);
+        row.addView(tvValor);
+        table.addView(row);
+    }
+
+    private void agregarEncabezadoDetalle(TableLayout table) {
+        TableRow header = new TableRow(this);
+        header.setBackgroundColor(Color.parseColor("#ECEFF1"));
+        header.setPadding(10, 10, 10, 10);
+
+        TextView h1 = new TextView(this);
+        h1.setText("Producto");
+        h1.setTypeface(null, Typeface.BOLD);
+        h1.setTextColor(Color.parseColor("#37474F"));
+        h1.setTextSize(12f);
+
+        TextView h2 = new TextView(this);
+        h2.setText("Faltan");
+        h2.setGravity(Gravity.END);
+        h2.setTypeface(null, Typeface.BOLD);
+        h2.setTextColor(Color.parseColor("#37474F"));
+        h2.setTextSize(12f);
+
+        TextView h3 = new TextView(this);
+        h3.setText("Costo");
+        h3.setGravity(Gravity.END);
+        h3.setTypeface(null, Typeface.BOLD);
+        h3.setTextColor(Color.parseColor("#37474F"));
+        h3.setTextSize(12f);
+
+        header.addView(h1);
+        header.addView(h2);
+        header.addView(h3);
+        table.addView(header);
+    }
+
+    private void agregarFilaDetalle(TableLayout table, String nombre, String faltan, String costo) {
+        TableRow row = new TableRow(this);
+        row.setPadding(10, 8, 10, 8);
+
+        TextView c1 = new TextView(this);
+        c1.setText(nombre);
+        c1.setTextColor(Color.parseColor("#263238"));
+        c1.setTextSize(12f);
+
+        TextView c2 = new TextView(this);
+        c2.setText(faltan);
+        c2.setGravity(Gravity.END);
+        c2.setTextColor(Color.parseColor("#455A64"));
+        c2.setTextSize(12f);
+
+        TextView c3 = new TextView(this);
+        c3.setText(costo);
+        c3.setGravity(Gravity.END);
+        c3.setTypeface(null, Typeface.BOLD);
+        c3.setTextColor(Color.parseColor("#37474F"));
+        c3.setTextSize(12f);
+
+        row.addView(c1);
+        row.addView(c2);
+        row.addView(c3);
+        table.addView(row);
+    }
+
+    private void agregarFilaMensaje(TableLayout table, String mensaje) {
+        TableRow row = new TableRow(this);
+        row.setPadding(10, 10, 10, 10);
+        TextView tv = new TextView(this);
+        tv.setText(mensaje);
+        tv.setTextColor(Color.parseColor("#616161"));
+        tv.setTextSize(12f);
+        row.addView(tv);
+        table.addView(row);
+    }
+
+    private LinearLayout crearSeccionSubtotal(String titulo, List<Material> items, double subtotal,
+                                              String fondoHex, String acentoHex) {
+        LinearLayout caja = new LinearLayout(this);
+        caja.setOrientation(LinearLayout.VERTICAL);
+        caja.setBackgroundColor(Color.parseColor(fondoHex));
+        caja.setPadding(12, 12, 12, 12);
+
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+        );
+        params.topMargin = 16;
+        caja.setLayoutParams(params);
+
+        TextView tvTitulo = new TextView(this);
+        tvTitulo.setText(titulo);
+        tvTitulo.setTextColor(Color.parseColor(acentoHex));
+        tvTitulo.setTypeface(null, Typeface.BOLD);
+        tvTitulo.setTextSize(13f);
+        caja.addView(tvTitulo);
+
+        if (items.isEmpty()) {
+            TextView tvVacio = new TextView(this);
+            tvVacio.setText("Sin productos en este grupo.");
+            tvVacio.setTextColor(Color.parseColor("#616161"));
+            tvVacio.setTextSize(12f);
+            tvVacio.setPadding(0, 6, 0, 6);
+            caja.addView(tvVacio);
+        } else {
+            for (Material m : items) {
+                TextView tvItem = new TextView(this);
+                tvItem.setText(String.format(Locale.getDefault(),
+                        "• %s (actual: %d / máx: %d) -> faltan %d ($%.2f)",
+                        m.getNombre(), m.getCantidad(), m.getStockMaximo(),
+                        m.getFaltanteRespectoMaximo(), m.getCostoResurtir()));
+                tvItem.setTextColor(Color.parseColor("#263238"));
+                tvItem.setTextSize(12f);
+                tvItem.setPadding(0, 4, 0, 2);
+                caja.addView(tvItem);
+            }
+        }
+
+        TextView tvSubtotal = new TextView(this);
+        tvSubtotal.setText(String.format(Locale.getDefault(), "Subtotal a resurtir: $%.2f", subtotal));
+        tvSubtotal.setTextColor(Color.parseColor(acentoHex));
+        tvSubtotal.setTypeface(null, Typeface.BOLD);
+        tvSubtotal.setTextSize(13f);
+        tvSubtotal.setPadding(0, 8, 0, 0);
+        caja.addView(tvSubtotal);
+
+        return caja;
     }
 
     private void registrarSelectorDeImagen() {
@@ -332,15 +493,16 @@ public class MainActivity extends AppCompatActivity {
         SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
         boolean yaCargoIniciales = prefs.getBoolean(KEY_DATOS_INICIALES_CARGADOS, false);
         siguienteId = prefs.getInt(KEY_SIGUIENTE_ID, 1);
-        dineroObtenidoUso = Double.longBitsToDouble(prefs.getLong(KEY_DINERO_OBTENIDO_USO, Double.doubleToLongBits(0.0)));
+        dineroObtenidoUso = Double.longBitsToDouble(
+                prefs.getLong(KEY_DINERO_OBTENIDO_USO, Double.doubleToLongBits(0.0))
+        );
 
         todosLosMateriales.clear();
 
         if (!yaCargoIniciales) {
-            long ahora = System.currentTimeMillis();
-            todosLosMateriales.add(new Material(siguienteId++, "Tornillos M6", 1.50, 120, 20, "", ahora, 0));
-            todosLosMateriales.add(new Material(siguienteId++, "Varilla Corrugada 3/8", 145.00, 4, 5, "", ahora, 0));
-            todosLosMateriales.add(new Material(siguienteId++, "Cemento Gris 50kg", 210.00, 0, 10, "", ahora, 0));
+            todosLosMateriales.add(new Material(siguienteId++, "Tornillos M6", 1.50, 120, 20, 200, ""));
+            todosLosMateriales.add(new Material(siguienteId++, "Varilla Corrugada 3/8", 145.00, 4, 5, 25, ""));
+            todosLosMateriales.add(new Material(siguienteId++, "Cemento Gris 50kg", 210.00, 0, 10, 40, ""));
             prefs.edit().putBoolean(KEY_DATOS_INICIALES_CARGADOS, true).apply();
             guardarInventario();
             return;
@@ -381,11 +543,9 @@ public class MainActivity extends AppCompatActivity {
 
         for (Material m : todosLosMateriales) {
             if (chipId == R.id.chipAgotados) {
-                if (m.getCantidad() <= 0) materialesMostrados.add(m);
+                if (m.estaAgotado()) materialesMostrados.add(m);
             } else if (chipId == R.id.chipBajoStock) {
-                if (m.getCantidad() > 0 && m.getCantidad() <= m.getStockMinimo()) {
-                    materialesMostrados.add(m);
-                }
+                if (m.estaPorAgotarse()) materialesMostrados.add(m);
             } else {
                 materialesMostrados.add(m);
             }
@@ -403,6 +563,15 @@ public class MainActivity extends AppCompatActivity {
         EditText etNombre = vistaDialogo.findViewById(R.id.etNombre);
         EditText etPrecio = vistaDialogo.findViewById(R.id.etPrecio);
         EditText etCantidad = vistaDialogo.findViewById(R.id.etCantidad);
+        EditText etMin = vistaDialogo.findViewById(R.id.etStockMinimo);
+        EditText etMax = vistaDialogo.findViewById(R.id.etStockMaximo);
+        View layoutAjuste = vistaDialogo.findViewById(R.id.layoutAjusteRapido);
+        if (layoutAjuste != null) {
+            layoutAjuste.setVisibility(View.GONE);
+        }
+
+        etMin.setText("5");
+        etMax.setText("20");
 
         rutaFotoSeleccionadaActual = "";
         ivPreviewActual = ivPreview;
@@ -421,17 +590,18 @@ public class MainActivity extends AppCompatActivity {
                     }
 
                     double precio = parseDoubleSeguro(etPrecio.getText().toString());
-                    int cantidad = parseIntSeguro(etCantidad.getText().toString());
+                    int cantidad = Math.max(0, parseIntSeguro(etCantidad.getText().toString()));
+                    int minimo = Math.max(0, parseIntSeguro(etMin.getText().toString()));
+                    int maximo = Math.max(minimo, parseIntSeguro(etMax.getText().toString()));
 
                     Material nuevo = new Material(
                             siguienteId++,
                             nombre,
                             precio,
                             cantidad,
-                            5,
-                            rutaFotoSeleccionadaActual,
-                            System.currentTimeMillis(),
-                            0
+                            minimo,
+                            maximo,
+                            rutaFotoSeleccionadaActual
                     );
                     todosLosMateriales.add(nuevo);
                     guardarInventario();
@@ -453,6 +623,16 @@ public class MainActivity extends AppCompatActivity {
         EditText etNombre = vistaDialogo.findViewById(R.id.etNombre);
         EditText etPrecio = vistaDialogo.findViewById(R.id.etPrecio);
         EditText etCantidad = vistaDialogo.findViewById(R.id.etCantidad);
+        EditText etMin = vistaDialogo.findViewById(R.id.etStockMinimo);
+        EditText etMax = vistaDialogo.findViewById(R.id.etStockMaximo);
+        View layoutAjuste = vistaDialogo.findViewById(R.id.layoutAjusteRapido);
+        EditText etCantidadAjuste = vistaDialogo.findViewById(R.id.etCantidadAjuste);
+        Button btnAplicarSumar = vistaDialogo.findViewById(R.id.btnAplicarSumar);
+        Button btnAplicarRestar = vistaDialogo.findViewById(R.id.btnAplicarRestar);
+
+        if (layoutAjuste != null) {
+            layoutAjuste.setVisibility(View.VISIBLE);
+        }
 
         String rutaOriginal = material.getRutaImagen() != null ? material.getRutaImagen() : "";
         rutaFotoSeleccionadaActual = rutaOriginal;
@@ -462,12 +642,27 @@ public class MainActivity extends AppCompatActivity {
         if (!rutaOriginal.isEmpty()) {
             btnFoto.setText("Cambiar fotografía");
         }
-
         btnFoto.setOnClickListener(v -> selectorImagenLauncher.launch("image/*"));
 
         etNombre.setText(material.getNombre());
         etPrecio.setText(String.valueOf(material.getPrecio()));
         etCantidad.setText(String.valueOf(material.getCantidad()));
+        etMin.setText(String.valueOf(material.getStockMinimo()));
+        etMax.setText(String.valueOf(material.getStockMaximo()));
+
+        btnAplicarSumar.setOnClickListener(v -> {
+            int delta = Math.max(0, parseIntSeguro(etCantidadAjuste.getText().toString()));
+            int actualEnCampo = Math.max(0, parseIntSeguro(etCantidad.getText().toString()));
+            etCantidad.setText(String.valueOf(actualEnCampo + delta));
+            etCantidadAjuste.setText("");
+        });
+
+        btnAplicarRestar.setOnClickListener(v -> {
+            int delta = Math.max(0, parseIntSeguro(etCantidadAjuste.getText().toString()));
+            int actualEnCampo = Math.max(0, parseIntSeguro(etCantidad.getText().toString()));
+            etCantidad.setText(String.valueOf(Math.max(0, actualEnCampo - delta)));
+            etCantidadAjuste.setText("");
+        });
 
         new AlertDialog.Builder(this)
                 .setTitle("Modificar Material")
@@ -479,10 +674,11 @@ public class MainActivity extends AppCompatActivity {
                     double precio = parseDoubleSeguro(etPrecio.getText().toString());
                     int cantidadAnterior = material.getCantidad();
                     int cantidadNueva = Math.max(0, parseIntSeguro(etCantidad.getText().toString()));
+                    int minimo = Math.max(0, parseIntSeguro(etMin.getText().toString()));
+                    int maximo = Math.max(minimo, parseIntSeguro(etMax.getText().toString()));
 
                     if (cantidadNueva < cantidadAnterior) {
                         int diferencia = cantidadAnterior - cantidadNueva;
-                        material.registrarSalida(diferencia);
                         dineroObtenidoUso += diferencia * precio;
                     }
 
@@ -493,6 +689,8 @@ public class MainActivity extends AppCompatActivity {
                     material.setNombre(nombre);
                     material.setPrecio(precio);
                     material.setCantidad(cantidadNueva);
+                    material.setStockMinimo(minimo);
+                    material.setStockMaximo(maximo);
                     material.setRutaImagen(rutaFotoSeleccionadaActual);
 
                     guardarInventario();

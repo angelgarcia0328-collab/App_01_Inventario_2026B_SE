@@ -53,13 +53,13 @@ public class MaterialAdapter extends RecyclerView.Adapter<MaterialAdapter.ViewHo
 
         mostrarFotoEnImageView(holder.ivFoto, m.getRutaImagen());
 
-        if (m.getCantidad() <= 0) {
+        if (m.estaAgotado()) {
             holder.cardMaterial.setCardBackgroundColor(Color.parseColor("#FFEBEE"));
             holder.cardMaterial.setStrokeColor(Color.parseColor("#D32F2F"));
             holder.tvCantidad.setTextColor(Color.parseColor("#D32F2F"));
             holder.tvEstado.setText("AGOTADO");
             holder.tvEstado.setTextColor(Color.parseColor("#D32F2F"));
-        } else if (m.getCantidad() <= m.getStockMinimo()) {
+        } else if (m.estaPorAgotarse()) {
             holder.cardMaterial.setCardBackgroundColor(Color.parseColor("#FFF8E1"));
             holder.cardMaterial.setStrokeColor(Color.parseColor("#FFB300"));
             holder.tvCantidad.setTextColor(Color.parseColor("#EF6C00"));
